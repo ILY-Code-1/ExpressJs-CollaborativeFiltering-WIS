@@ -3,22 +3,43 @@ name: Deploy WIS API with Docker
 on:
   push:
     branches:
-      - main
+      - dev
+  workflow_dispatch:
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Deploy via SSH
-        uses: appleboy/ssh-action@v1.0.3
+        uses: appleboy/ssh-action@v1.1.0
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
           script: |
+            set -euo pipefail
             cd /var/www/ExpressJs-CollaborativeFiltering-WIS
-            git fetch origin main
-            git reset --hard origin/main
-            docker compose up -d --build
+
+            test -f .env
+            set -a && source .env && set +a
+
+            git fetch origin dev
+            git checkout dev
+            git pull --ff-only origin dev
+
+            if [ -f database/migrations/20270102_patch_auth_cf.sql ]; then
+              MYSQL_PWD="${DB_PASSWORD}" mysql \
+                -h "${DB_HOST:-127.0.0.1}" \
+                -P "${DB_PORT:-3306}" \
+                -u "${DB_USER}" \
+                "${DB_NAME:-cleaning_checklist}" < database/migrations/20270102_patch_auth_cf.sql
+            fi
+
+            docker compose up -d --build --force-recreate
             docker image prune -f
+            curl -fsS "http://127.0.0.1:3000/auth/qr-area/verify?token=qr_demo_area_1" > /dev/null
